@@ -1,5 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useState, useEffect } from 'react'
+import { z } from 'zod'
 import {
   AlertTriangle,
   Check,
@@ -22,12 +23,32 @@ import {
   type SolutionAngle,
   type ExecutionPlan,
 } from '../server/wizard.server'
+import {
+  WizardProblemSchema,
+  SolutionAngleSchema,
+  SolutionLandscapeSchema,
+  ExecutionPlanSchema,
+} from '../server/schemas'
 
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
 import { Card } from '../components/ui/Card'
 import { Input } from '../components/ui/Input'
 import { cn } from '../components/ui/cn'
+
+// Zod schema for validating localStorage state
+const WizardStateSchema = z.object({
+  step: z.enum(['problem', 'solution', 'plan']),
+  context: z.string(),
+  constraints: z.string(),
+  problems: z.object({
+    problems: z.array(WizardProblemSchema),
+  }).nullable(),
+  selectedProblem: WizardProblemSchema.nullable(),
+  solutions: SolutionLandscapeSchema.nullable(),
+  selectedSolution: SolutionAngleSchema.nullable(),
+  plan: ExecutionPlanSchema.nullable(),
+})
 
 export const Route = createFileRoute('/wizard')({
   component: Wizard,
@@ -66,9 +87,19 @@ function Wizard() {
     const saved = localStorage.getItem('whattobuild_wizard_state')
     if (saved) {
       try {
-        setState(JSON.parse(saved))
+        const parsed = JSON.parse(saved)
+        const validated = WizardStateSchema.safeParse(parsed)
+
+        if (validated.success) {
+          setState(validated.data)
+        } else {
+          // Invalid state structure - clear it
+          console.warn('Invalid saved wizard state, clearing:', validated.error.message)
+          localStorage.removeItem('whattobuild_wizard_state')
+        }
       } catch (e) {
         console.error('Failed to parse saved state', e)
+        localStorage.removeItem('whattobuild_wizard_state')
       }
     }
   }, [])
@@ -183,7 +214,17 @@ ${state.plan.risks.map((r) => `- **[${r.severity}]** ${r.risk}
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `${state.plan.prd.title.replace(/\s+/g, '-').toLowerCase()}-plan.md`
+
+    // Sanitize filename: remove special chars, replace spaces, limit length
+    const safeFilename = state.plan.prd.title
+      .replace(/[^a-z0-9\s-]/gi, '') // Remove special chars
+      .replace(/\s+/g, '-') // Replace spaces with dashes
+      .replace(/-+/g, '-') // Collapse multiple dashes
+      .toLowerCase()
+      .slice(0, 50) // Limit length
+      .replace(/^-|-$/g, '') // Remove leading/trailing dashes
+
+    a.download = `${safeFilename || 'untitled'}-plan.md`
     a.click()
   }
 

@@ -3,21 +3,26 @@ import { zodTextFormat } from 'openai/helpers/zod'
 import type { z } from 'zod'
 
 // ============================================
-// OPENAI CLIENT (singleton)
+// OPENAI CLIENT (singleton with key validation)
 // ============================================
 
 let client: OpenAI | null = null
+let clientApiKey: string | null = null
 
 function getClient(): OpenAI {
-  if (!client) {
-    const apiKey = process.env.OPENAI_API_KEY
-    if (!apiKey) {
-      throw new Error(
-        'Configuration error: OPENAI_API_KEY is missing. Please create a .env file with this key.'
-      )
-    }
-    client = new OpenAI({ apiKey })
+  const apiKey = process.env.OPENAI_API_KEY
+
+  if (!apiKey) {
+    console.error('OPENAI_API_KEY is missing from environment')
+    throw new Error('Service configuration error. Please try again later.')
   }
+
+  // Recreate client if key changed (supports key rotation)
+  if (!client || clientApiKey !== apiKey) {
+    client = new OpenAI({ apiKey })
+    clientApiKey = apiKey
+  }
+
   return client
 }
 
@@ -54,23 +59,43 @@ export async function callOpenAI<T extends z.ZodType>(
     })
 
     if (!response.output_parsed) {
-      throw new Error('No parsed output received from OpenAI')
+      console.error('No parsed output received from OpenAI')
+      throw new Error('Failed to generate content. Please try again.')
     }
 
     return response.output_parsed
   } catch (error) {
-    // Handle specific OpenAI errors
+    // Handle specific OpenAI errors with safe messages
     if (error instanceof OpenAI.LengthFinishReasonError) {
-      console.error('Response truncated due to length')
-      throw new Error('Response was too long and got truncated. Try a simpler query.')
-    }
-    if (error instanceof OpenAI.ContentFilterFinishReasonError) {
-      console.error('Response blocked by content filter')
-      throw new Error('Response was blocked by content filter. Please try a different query.')
+      console.error('OpenAI response truncated due to length')
+      throw new Error('Response was too long. Try a simpler query.')
     }
 
-    // Re-throw other errors
-    console.error('OpenAI API error:', error)
-    throw error
+    if (error instanceof OpenAI.ContentFilterFinishReasonError) {
+      console.error('OpenAI response blocked by content filter')
+      throw new Error('Content could not be generated. Please try a different query.')
+    }
+
+    // Handle rate limiting
+    if (error instanceof OpenAI.RateLimitError) {
+      console.error('OpenAI rate limit exceeded')
+      throw new Error('Service is busy. Please try again in a moment.')
+    }
+
+    // Handle authentication errors
+    if (error instanceof OpenAI.AuthenticationError) {
+      console.error('OpenAI authentication failed - check API key')
+      throw new Error('Service configuration error. Please try again later.')
+    }
+
+    // Log detailed error server-side only
+    console.error('OpenAI API error:', {
+      name: error instanceof Error ? error.name : 'Unknown',
+      message: error instanceof Error ? error.message : 'Unknown error',
+      timestamp: new Date().toISOString(),
+    })
+
+    // Return generic error to client
+    throw new Error('An error occurred while generating content. Please try again.')
   }
 }
