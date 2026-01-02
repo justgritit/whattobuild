@@ -1,0 +1,23 @@
+node_modules
+.DS_Store
+dist
+dist-ssr
+*.local
+count.txt
+.env
+.nitro
+.tanstack
+.wrangler
+.output
+.vinxi
+todos.json
+
+# IDE / Editor
+.cursor/
+.vscode/
+
+# Playwright MCP screenshots
+.playwright-mcp/
+
+# CTA config
+.cta.json
